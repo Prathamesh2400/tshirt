@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>3D Uniform Configurator</title>
+<style>
+  :root{
+    --ink:#0b1f3a; --ink-2:#21324a; --sky:#4ab3f4; --ice:#eef2f8;
+    --panel:#ffffff; --muted:#d0dae8; --shadow:0 10px 30px rgba(14,24,46,.18);
+    --grad:linear-gradient(90deg,#3aa0ff,#62d6ff);
+    --vh: 1vh; /* set by JS for safe mobile viewport */
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family:Inter,system-ui,sans-serif; color:var(--ink-2);
+    background:#f0f4fa; display:flex; flex-direction:column; align-items:center;
+  }
+
+  header{
+    background:linear-gradient(90deg,#0b1f3a,#4ab3f4);
+    color:#fff; width:100%; padding:12px; text-align:center; font-weight:800;
+    position:sticky; top:0; z-index:20;
+  }
+
+  /* ===== Creative Viewer Card that FITS the screen ===== */
+  .viewer-shell{
+    width:100%;
+    display:flex; justify-content:center;
+    padding: clamp(8px, 2vw, 16px);
+  }
+  .viewer{
+    position:relative;
+    width:min(100%, 1000px);
+    border-radius:16px;
+    background:#fff;
+    box-shadow:var(--shadow);
+    overflow:hidden;
+
+    /* keep great proportions but prefer available height */
+    aspect-ratio: 16/9;
+    height: clamp(calc(var(--vh)*54), 63vh, 74vh);
+    isolation:isolate; /* for glow overlay */
+  }
+  @media (max-width: 800px){
+    .viewer{ height: calc(var(--vh)*60); aspect-ratio:auto; }
+  }
+
+  /* animated border glow */
+  .viewer::before{
+    content:""; position:absolute; inset:-2px; border-radius:18px;
+    background: conic-gradient(from 0deg, #9fd8ff, #62d6ff, #3aa0ff, #62d6ff, #9fd8ff);
+    filter: blur(18px); opacity:.25; z-index:-1;
+    animation: spin 14s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  model-viewer{
+    width:100%; height:100%; display:block; background:#fff; border-radius:16px;
+    --poster-color:#fff;
+  }
+
+  /* ===== Controls ===== */
+  .controls{
+    --pad: 10px;
+    width:100%; max-width:1000px;
+    display:flex; gap:10px; flex-wrap:wrap; justify-content:center; align-items:center;
+    padding:var(--pad);
+    margin: 0 auto 10px;
+  }
+  .controls label{font-weight:600; color:#21324a; display:flex; align-items:center; gap:8px}
+  select,input[type=color]{
+    padding:8px 12px; border-radius:10px; border:1px solid var(--muted); font-weight:600;
+    cursor:pointer; background:#fff; color:#1b2d44; min-height:40px;
+  }
+  input[type=color]{width:44px; height:44px; padding:0; border:none}
+
+  .btn{padding:11px 16px; border-radius:12px; font-weight:700; cursor:pointer; border:0; white-space:nowrap}
+  .btn.primary{background:var(--grad); color:#05223f}
+  .btn.ghost{background:#eef2f8; color:#22334d}
+  .btn.outline{background:#fff; border:1px solid var(--muted); color:#1b2d44}
+  .btn.icon{display:inline-flex; align-items:center; gap:8px}
+
+  @media (max-width:680px){
+    .controls{
+      position:sticky; bottom:0; z-index:19;
+      background:linear-gradient(180deg, rgba(240,244,250,0), #f0f4fa 18%, #f0f4fa 100%);
+      backdrop-filter:saturate(1.1);
+      padding:12px 10px 14px;
+      border-top:1px solid #e3ebf6;
+    }
+  }
+
+  /* ===== Request Drawer ===== */
+  .rq-wrap{position:fixed; inset:0; pointer-events:none; z-index:30}
+  .rq-backdrop{position:absolute; inset:0; background:rgba(4,12,24,.35); opacity:0; transition:.25s;}
+  .rq-card{
+    position:absolute; top:0; right:-560px; width:560px; max-width:96%;
+    height:100%; background:rgba(255,255,255,.96); backdrop-filter:blur(10px);
+    box-shadow:var(--shadow); border-top-left-radius:16px; border-bottom-left-radius:16px;
+    padding:18px 18px 88px; display:flex; flex-direction:column; gap:12px;
+    transition:right .35s cubic-bezier(.2,.8,.2,1);
+  }
+  .rq-body{overflow:auto; padding-bottom:80px;}
+  .rq-wrap.open{pointer-events:auto}
+  .rq-wrap.open .rq-backdrop{opacity:1}
+  .rq-wrap.open .rq-card{right:0}
+
+  .rq-head{display:flex; align-items:center; gap:10px}
+  .rq-title{margin:0; font-size:20px; font-weight:800; color:var(--ink)}
+  .rq-chip{margin-left:auto; font-size:12px; padding:6px 10px; border-radius:999px;
+    background:#ecf5ff; color:#0d3a66; border:1px solid #cfe6ff}
+  .rq-sub{margin:2px 0 10px; font-size:13px; color:#51627a}
+
+  .rq-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  .rq-row{display:flex; flex-direction:column; gap:6px}
+  .rq-row span{font-size:12px; font-weight:700; color:#29415f}
+  .rq-row input,.rq-row select,.rq-row textarea{
+    font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--muted);
+    background:#fff; outline:none;
+  }
+  .rq-row textarea{min-height:86px; resize:vertical}
+  .rq-row input[readonly]{background:#f6f9ff; color:#0d213d; font-weight:700}
+  .rq-row--full{grid-column:1/-1}
+
+  .rq-color-swatch{
+    width:34px; height:34px; border-radius:8px; border:1px solid var(--muted);
+    box-shadow:inset 0 0 0 2px #fff; display:inline-block; vertical-align:middle; margin-left:8px;
+  }
+  .rq-footer{
+    position:absolute; left:0; right:0; bottom:0; padding:12px 16px; background:linear-gradient(180deg,rgba(255,255,255,0),#fff 45%,#fff 100%);
+    display:flex; gap:10px; justify-content:space-between; align-items:center; border-top:1px solid #e8eef7
+  }
+  .rq-actions{display:flex; gap:10px}
+  .rq-left{display:flex; align-items:center; gap:10px; color:#476086; font-size:13px}
+  .rq-kbd{font-family:ui-monospace,Menlo,Consolas,monospace; background:#f3f6fc; border:1px solid #dfe8ff; padding:4px 6px; border-radius:6px}
+
+  @media (max-width:680px){ .rq-grid{grid-template-columns:1fr} }
+
+  /* ===== Toast ===== */
+  #toast{
+    position: fixed;
+    bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: #0b1f3a; color: #fff;
+    padding: 12px 18px; border-radius: 10px;
+    font-weight: 700; font-size: 14px; box-shadow: 0 6px 18px rgba(0,0,0,.25);
+    opacity: 0; pointer-events: none; transition: opacity .35s, transform .35s;
+    z-index: 9999;
+  }
+  .toast--show{ opacity:1 !important; transform: translateX(-50%) translateY(-10px) !important; }
+</style>
+<script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
+</head>
+<body>
+  <header>3D Uniform Configurator</header>
+
+  <div class="viewer-shell">
+    <div class="viewer">
+      <model-viewer id="shirtModel"
+        src="tshiet.webp"
+        alt="3D Shirt"
+        camera-controls auto-rotate
+        interaction-prompt="none"
+        environment-image="https://modelviewer.dev/shared-assets/environments/neutral.hdr"
+        shadow-intensity="0.7" exposure="1.0"
+        camera-orbit="0deg 75deg auto"
+        camera-target="auto"
+        field-of-view="30deg">
+      </model-viewer>
+    </div>
+  </div>
+
+  <div class="controls">
+    <label>Part:
+      <select id="partSelect">
+        <option value="auto" selected>Auto (fabric)</option>
+      </select>
+    </label>
+
+    <label>Color:
+      <input type="color" id="colorPicker" value="#dfe8ff" aria-label="Base color">
+    </label>
+
+    <button class="btn outline icon" id="fitBtn" title="Fit model to screen" aria-label="Fit to screen">🔳 Fit</button>
+    <button class="btn outline icon" id="resetBtn" title="Reset view">↺ Reset</button>
+
+    <button class="btn outline" id="requestBtn">Request Details</button>
+    <button class="btn primary" id="waBtn" title="Send quote on WhatsApp">Quote on WhatsApp</button>
+  </div>
+
+  <!-- ===== Slide-in Request Details ===== -->
+  <div class="rq-wrap" id="rqWrap" aria-hidden="true">
+    <div class="rq-backdrop" id="rqBackdrop"></div>
+    <div class="rq-card" role="dialog" aria-modal="true" aria-labelledby="rqTitle">
+      <div class="rq-head">
+        <button class="btn ghost" id="rqBackBtn">← Back</button>
+        <h3 class="rq-title" id="rqTitle">Request Details</h3>
+        <span class="rq-chip" id="rqChip">Ready to submit</span>
+      </div>
+      <div class="rq-body">
+        <p class="rq-sub">Fill in the customization details below. Your selected base color and part are captured automatically.</p>
+
+        <form id="rqForm" action="https://formsubmit.co/arvikar79@gmail.com" method="POST" target="rq_iframe">
+          <!-- FormSubmit plumbing -->
+          <input type="hidden" name="_captcha" value="false">
+          <input type="hidden" name="_template" value="table">
+          <input type="hidden" name="_subject" value="Uniform Quote Request (3D Configurator)">
+          <input type="hidden" name="_autoresponse" value="Thanks! We received your uniform request and will contact you shortly.">
+          <!-- Captured context -->
+          <input type="hidden" name="Selected Part" id="hSelectedPart">
+          <input type="hidden" name="Selected Base Color" id="hSelectedColor">
+          <input type="hidden" name="Camera Orbit" id="hCameraOrbit">
+
+          <div class="rq-grid">
+            <div class="rq-row">
+              <span>Name on Uniform</span>
+              <input type="text" name="Name on Uniform" placeholder="e.g., AKASH" maxlength="18">
+            </div>
+            <div class="rq-row">
+              <span>Number on Uniform</span>
+              <input type="number" name="Number on Uniform" placeholder="e.g., 07" min="0" max="999">
+            </div>
+
+            <div class="rq-row">
+              <span>Material</span>
+              <select name="Material" id="materialSel" required>
+                <option value="" disabled selected>Select material</option>
+                <option>Poly-Cotton</option>
+                <option>Dry-Fit Mesh</option>
+                <option>100% Cotton</option>
+                <option>Performance Knit</option>
+              </select>
+            </div>
+            <div class="rq-row">
+              <span>Size</span>
+              <select name="Size" id="sizeSel" required>
+                <option value="" disabled selected>Select size</option>
+                <option>XS</option><option>S</option><option>M</option>
+                <option>L</option><option>XL</option><option>2XL</option><option>3XL</option>
+              </select>
+            </div>
+
+            <div class="rq-row">
+              <span>Quantity</span>
+              <input type="number" name="Quantity" id="qtyInput" value="10" min="1" step="1" required>
+            </div>
+
+            <div class="rq-row">
+              <span>Selected Base Color</span>
+              <input type="text" id="selectedColor" name="Selected Base Color (Readable)" value="#dfe8ff" readonly>
+            </div>
+
+            <div class="rq-row rq-row--full">
+              <span>Additional Notes</span>
+              <textarea name="Additional Notes" placeholder="Logos, placement, special instructions…"></textarea>
+            </div>
+
+            <div class="rq-row">
+              <span>Your Name</span>
+              <input type="text" name="Your Name" placeholder="Your full name" required>
+            </div>
+            <div class="rq-row">
+              <span>Mobile Number</span>
+              <input type="tel" name="Mobile Number" placeholder="+91 8668545512" required
+                    pattern="^(\+?\d{1,3}[- ]?)?\d{10}$" title="Enter a 10-digit number (optionally with country code)">
+            </div>
+            <div class="rq-row rq-row--full">
+              <span>Email</span>
+              <input type="email" name="Email" placeholder="you@example.com" required>
+            </div>
+          </div>
+
+          <div class="rq-footer">
+            <div class="rq-left">
+              <span>Tip: press</span> <span class="rq-kbd">Esc</span> <span>to close</span>
+            </div>
+            <div class="rq-actions">
+              <button type="button" class="btn ghost" id="rqReset">Reset</button>
+              <button type="submit" class="btn primary" id="rqSubmit">Submit Request</button>
+            </div>
+          </div>
+        </form>
+        <iframe name="rq_iframe" style="display:none"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast">Request submitted successfully ✅</div>
+
+<script>
+const $ = s => document.querySelector(s);
+
+/* ----- Safe mobile viewport (prevents cropping/jumps) ----- */
+function setVh(){
+  document.documentElement.style.setProperty('--vh', `${window.innerHeight/100}px`);
+}
+setVh(); window.addEventListener('resize', setVh); window.addEventListener('orientationchange', setVh);
+
+/* Model controls */
+const shirt   = $('#shirtModel');
+const partSel = $('#partSelect');
+const picker  = $('#colorPicker');
+const resetBtn= $('#resetBtn');
+const fitBtn  = $('#fitBtn');
+const waBtn   = $('#waBtn');
+
+let materials = [];
+let partKey   = 'auto';
+
+// On model load: populate materials and frame nicely
+shirt?.addEventListener('load', () => {
+  try { materials = shirt.model?.materials || []; } catch(_) { materials = []; }
+  partSel.innerHTML = `<option value="auto" selected>Auto (fabric)</option>`;
+  const order = ['Body','Sleeves','Collar'];
+  const names = materials.map(m => m.name||'').filter(Boolean);
+  const preferred = order.filter(n => names.includes(n));
+  const others = names.filter(n => !order.includes(n));
+  [...preferred,...others].forEach(n=>{
+    const opt=document.createElement('option');
+    opt.value=n; opt.textContent=n; partSel.appendChild(opt);
+  });
+  frameModel();
+  syncRequestContext();
+});
+
+function hexToRGB(hex){
+  const v = parseInt(hex.slice(1),16);
+  return [(v>>16)&255,(v>>8)&255,v&255];
+}
+function getTargets(){
+  if(!materials.length) return [];
+  if(partKey!=='auto'){
+    const m=materials.find(m=>(m.name||'')===partKey);
+    return m?[m]:[];
+  }
+  const hits=materials.filter(m=>/fabric|cloth|tee|shirt|body|sleeve|collar|rib|hem/i.test(m.name||''));
+  return hits.length?hits:materials;
+}
+function setColorForCurrentPart(hex){
+  const [r,g,b]=hexToRGB(hex);
+  getTargets().forEach(m=>{
+    try{
+      m.pbrMetallicRoughness.setBaseColorFactor([r/255,g/255,b/255,1]);
+    }catch(_){}
+  });
+  // Reflect in Request panel
+  $('#selectedColor').value = hex.toLowerCase();
+  $('#hSelectedColor').value = hex.toLowerCase();
+  updateColorSwatch(hex);
+}
+function updateColorSwatch(hex){
+  let sw = document.querySelector('.rq-color-swatch');
+  if(!sw){
+    const span = document.createElement('span');
+    span.className = 'rq-color-swatch';
+    $('#selectedColor')?.insertAdjacentElement('afterend', span);
+    sw = span;
+  }
+  sw.style.background = hex;
+}
+
+/* Fit/reset helpers */
+function frameModel(){
+  shirt.setAttribute('camera-target','auto');
+  shirt.setAttribute('camera-orbit','0deg 75deg auto');
+  shirt.setAttribute('field-of-view','30deg');
+}
+fitBtn.addEventListener('click', frameModel);
+
+partSel.addEventListener('change',e=>{
+  partKey=e.target.value;
+  setColorForCurrentPart(picker.value);
+  syncRequestContext();
+});
+picker.addEventListener('input',e=>setColorForCurrentPart(e.target.value));
+
+resetBtn.addEventListener('click',()=>{
+  picker.value='#dfe8ff'; setColorForCurrentPart('#dfe8ff');
+  frameModel();
+});
+
+waBtn.addEventListener('click',()=>{
+  const num='918668545512'; // update if needed
+  const orbit=shirt.getAttribute('camera-orbit');
+  const part=partKey==='auto'?'Auto (fabric)':partKey;
+  const text=encodeURIComponent(
+    `Uniform Quote (3D)\nPart: ${part}\nColor: ${picker.value}\nCamera: ${orbit}`
+  );
+  window.open(`https://wa.me/${num}?text=${text}`,'_blank');
+});
+
+/* ===== Request Drawer Logic ===== */
+const rqWrap = $('#rqWrap');
+const rqBackdrop = $('#rqBackdrop');
+const requestBtn = $('#requestBtn');
+const rqBackBtn = $('#rqBackBtn');
+const rqForm = $('#rqForm');
+const rqReset = $('#rqReset');
+
+function openDrawer(){
+  rqWrap.classList.add('open');
+  rqWrap.setAttribute('aria-hidden','false');
+  syncRequestContext();
+}
+function closeDrawer(){
+  rqWrap.classList.remove('open');
+  rqWrap.setAttribute('aria-hidden','true');
+}
+function syncRequestContext(){
+  const orbit=shirt.getAttribute('camera-orbit')||'';
+  const part=partKey==='auto'?'Auto (fabric)':partKey;
+  $('#hSelectedPart').value = part;
+  $('#hSelectedColor').value = picker.value.toLowerCase();
+  $('#hCameraOrbit').value = orbit;
+  // visible mirror
+  $('#selectedColor').value = picker.value.toLowerCase();
+  updateColorSwatch(picker.value);
+  // chip
+  const qty = $('#qtyInput')?.value || '10';
+  $('#rqChip').textContent = `${part} • ${picker.value.toLowerCase()} • Qty ${qty}`;
+}
+
+requestBtn.addEventListener('click', openDrawer);
+rqBackdrop.addEventListener('click', closeDrawer);
+rqBackBtn.addEventListener('click', closeDrawer);
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeDrawer(); });
+$('#qtyInput')?.addEventListener('input', syncRequestContext);
+
+// Reset inside drawer
+rqReset.addEventListener('click',()=>{
+  rqForm.reset();
+  // restore selected color display to picker’s current value
+  $('#selectedColor').value = picker.value.toLowerCase();
+  updateColorSwatch(picker.value);
+  syncRequestContext();
+});
+
+/* Submit: EMAIL ONLY + Toast */
+rqForm.addEventListener('submit', (e)=>{
+  // Allow FormSubmit to send via hidden iframe
+  setTimeout(()=>{
+    $('#rqChip').textContent = 'Request sent ✓';
+    showToast('Request submitted successfully ✅');
+    closeDrawer();
+  }, 450);
+});
+
+/* Toast helper */
+function showToast(msg){
+  const t = document.getElementById('toast');
+  if(!t) return;
+  t.textContent = msg || 'Done';
+  t.classList.add('toast--show');
+  setTimeout(()=> t.classList.remove('toast--show'), 2600);
+}
+
+// Initialize color swatch once
+updateColorSwatch(picker.value);
+</script>
+</body>
+</html>
